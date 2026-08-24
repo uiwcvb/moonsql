@@ -20,11 +20,25 @@ pub struct Token {
 fn is_keyword(s : String) -> Bool {
   match s {
     "CREATE"
+    | "ALTER"
     | "TABLE"
+    | "ADD"
+    | "COLUMN"
+    | "DEFAULT"
+    | "UNIQUE"
+    | "RENAME"
+    | "TO"
     | "INSERT"
     | "INTO"
     | "VALUES"
     | "SELECT"
+    | "AS"
+    | "DISTINCT"
+    | "COUNT"
+    | "SUM"
+    | "AVG"
+    | "MIN"
+    | "MAX"
     | "FROM"
     | "WHERE"
     | "UPDATE"
@@ -40,6 +54,12 @@ fn is_keyword(s : String) -> Bool {
     | "AND"
     | "OR"
     | "NOT"
+    | "IS"
+    | "LIKE"
+    | "IN"
+    | "BETWEEN"
+    | "IF"
+    | "EXISTS"
     | "INTEGER"
     | "TEXT"
     | "REAL"
@@ -54,12 +74,30 @@ fn digit_value(c : Char) -> Int {
 }
 
 ///|
-fn parse_integer_literal(raw : String) -> Int64 {
+fn parse_integer_literal(raw : String) -> Result[Int64, String] {
+  let digits = if raw.has_prefix("-") { raw[1:] } else { raw }
+  let boundary = if raw.has_prefix("-") {
+    "9223372036854775808"
+  } else {
+    "9223372036854775807"
+  }
+  if digits.length() > 19 ||
+    (digits.length() == 19 && digits.compare(boundary) > 0) {
+    return Err("integer literal is outside Int64 range")
+  }
+  if raw == "-9223372036854775808" {
+    return Ok(-9223372036854775807L - 1L)
+  }
   let mut value = 0L
-  for c in raw {
+  let mut negative = false
+  for index, c in raw.to_array().iter2() {
+    if index == 0 && c == '-' {
+      negative = true
+      continue
+    }
     value = value * 10L + digit_value(c).to_int64()
   }
-  value
+  Ok(if negative { -value } else { value })
 }
 
 ///|
@@ -67,8 +105,11 @@ fn parse_real_literal(raw : String) -> Double {
   let mut value = 0.0
   let mut scale = 1.0
   let mut fractional = false
-  for c in raw {
-    if c == '.' {
+  let mut negative = false
+  for index, c in raw.to_array().iter2() {
+    if index == 0 && c == '-' {
+      negative = true
+    } else if c == '.' {
       fractional = true
     } else if fractional {
       scale = scale * 10.0
@@ -77,7 +118,11 @@ fn parse_real_literal(raw : String) -> Double {
       value = value * 10.0 + digit_value(c).to_double()
     }
   }
-  value
+  if negative {
+    -value
+  } else {
+    value
+  }
 }
 
 ///|
@@ -99,6 +144,17 @@ pub fn lex(source : String) -> Result[Array[Token], SqlError] {
       i = i + 1
       line = line + 1
       col = 1
+      continue
+    }
+    if c == '-' && i + 1 < chars.length() && chars[i + 1] == '-' {
+      // SQL line comments end before the newline so the normal newline branch
+      // remains the single source of line/column updates.
+      i = i + 2
+      col = col + 2
+      while i < chars.length() && chars[i] != '\n' {
+        i = i + 1
+        col = col + 1
+      }
       continue
     }
     let start = col
@@ -127,9 +183,15 @@ pub fn lex(source : String) -> Result[Array[Token], SqlError] {
       })
       continue
     }
-    if c.is_ascii_digit() {
+    if c.is_ascii_digit() ||
+      (c == '-' && i + 1 < chars.length() && chars[i + 1].is_ascii_digit()) {
       let b = StringBuilder::new()
       let mut dot = false
+      if c == '-' {
+        b.write_char(c)
+        i = i + 1
+        col = col + 1
+      }
       while i < chars.length() &&
             (chars[i].is_ascii_digit() || (!dot && chars[i] == '.')) {
         if chars[i] == '.' {
@@ -147,11 +209,11 @@ pub fn lex(source : String) -> Result[Array[Token], SqlError] {
           column: start,
         })
       } else {
-        out.push({
-          kind: IntegerLiteral(parse_integer_literal(raw)),
-          line,
-          column: start,
-        })
+        match parse_integer_literal(raw) {
+          Ok(value) =>
+            out.push({ kind: IntegerLiteral(value), line, column: start })
+          Err(message) => return Err({ message, line, column: start })
+        }
       }
       continue
     }

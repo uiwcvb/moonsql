@@ -134,13 +134,17 @@ fn severity_name(severity : Severity) -> String {
 pub fn lint_statement(statement : Statement) -> Array[Diagnostic] {
   let diagnostics : Array[Diagnostic] = []
   match statement {
-    CreateTable(_, columns) =>
+    CreateTable(_, columns) | CreateTableIfNotExists(_, columns) =>
       if columns.length() > 64 {
         diagnostics.push(
           note("SQLL01", "wide tables may require catalog overflow pages"),
         )
       }
-    Insert(_, rows) =>
+    AlterTableAddColumn(_, _)
+    | AlterTableDropColumn(_, _)
+    | AlterTableRename(_, _)
+    | AlterTableRenameColumn(_, _, _) => ()
+    Insert(_, rows) | InsertColumns(_, _, rows) =>
       if rows.length() > 1000 {
         diagnostics.push(
           note("SQLL02", "consider batching very large INSERT statements"),
@@ -157,7 +161,7 @@ pub fn lint_statement(statement : Statement) -> Array[Diagnostic] {
           note("SQLL04", "large OFFSET values still scan preceding rows"),
         )
       }
-      if order is Some(_) && limit is None {
+      if order.length() > 0 && limit is None {
         diagnostics.push(
           note("SQLL05", "ORDER BY without LIMIT sorts the full result"),
         )
@@ -175,7 +179,7 @@ pub fn lint_statement(statement : Statement) -> Array[Diagnostic] {
           note("SQLL07", "DELETE without WHERE removes every row"),
         )
       }
-    DropTable(_) =>
+    DropTable(_) | DropTableIfExists(_) =>
       diagnostics.push(
         note("SQLL08", "DROP TABLE is irreversible without a backup"),
       )

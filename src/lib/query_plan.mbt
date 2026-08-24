@@ -3,11 +3,15 @@
 pub enum PlanNode {
   TableScan(String)
   FilterNode(Expr, PlanNode)
-  SortNode(OrderSpec, PlanNode)
+  SortNode(Array[OrderSpec], PlanNode)
   LimitNode(Int?, Int, PlanNode)
   ProjectNode(Projection, PlanNode)
   InsertNode(String, Int)
   CreateNode(String, Int)
+  AlterNode(String, String)
+  DropColumnNode(String, String)
+  RenameTableNode(String, String)
+  RenameColumnNode(String, String, String)
   UpdateNode(String, Int, Expr?)
   DeleteNode(String, Expr?)
   DropNode(String)
@@ -18,16 +22,22 @@ pub enum PlanNode {
 pub fn plan_statement(statement : Statement) -> PlanNode {
   match statement {
     CreateTable(name, columns) => CreateNode(name, columns.length())
+    CreateTableIfNotExists(name, columns) => CreateNode(name, columns.length())
+    AlterTableAddColumn(table, column) => AlterNode(table, column.name)
+    AlterTableDropColumn(table, column) => DropColumnNode(table, column)
+    AlterTableRename(table, new_name) => RenameTableNode(table, new_name)
+    AlterTableRenameColumn(table, old_name, new_name) =>
+      RenameColumnNode(table, old_name, new_name)
     Insert(name, rows) => InsertNode(name, rows.length())
+    InsertColumns(name, _, rows) => InsertNode(name, rows.length())
     Select(projection, table, filter, order, limit, offset) => {
       let mut node = TableScan(table)
       match filter {
         None => ()
         Some(expression) => node = FilterNode(expression, node)
       }
-      match order {
-        None => ()
-        Some(specification) => node = SortNode(specification, node)
+      if order.length() > 0 {
+        node = SortNode(order, node)
       }
       if limit is Some(_) || offset != 0 {
         node = LimitNode(limit, offset, node)
@@ -38,6 +48,7 @@ pub fn plan_statement(statement : Statement) -> PlanNode {
       UpdateNode(name, assignments.length(), filter)
     Delete(name, filter) => DeleteNode(name, filter)
     DropTable(name) => DropNode(name)
+    DropTableIfExists(name) => DropNode(name)
   }
 }
 
@@ -74,15 +85,29 @@ fn render_plan_at(plan : PlanNode, out : StringBuilder, depth : Int) -> Unit {
       render_plan_at(child, out, depth + 1)
     }
     SortNode(order, child) => {
-      out.write_string(
-        "Sort column=" +
-        order.column +
-        (if order.descending {
-          " direction=DESC\n"
+      out.write_string("Sort")
+      for index, specification in order.iter2() {
+        if index == 0 {
+          out.write_string(" column=" + specification.column)
+          out.write_string(
+            if specification.descending {
+              " direction=DESC"
+            } else {
+              " direction=ASC"
+            },
+          )
         } else {
-          " direction=ASC\n"
-        }),
-      )
+          out.write_string(" then=" + specification.column)
+          out.write_string(
+            if specification.descending {
+              " DESC"
+            } else {
+              " ASC"
+            },
+          )
+        }
+      }
+      out.write_char('\n')
       render_plan_at(child, out, depth + 1)
     }
     LimitNode(limit, offset, child) => {
@@ -95,11 +120,11 @@ fn render_plan_at(plan : PlanNode, out : StringBuilder, depth : Int) -> Unit {
       render_plan_at(child, out, depth + 1)
     }
     ProjectNode(projection, child) => {
-      let columns_text = match projection {
-        AllColumns => "*\n"
-        NamedColumns(columns) => columns.join(",") + "\n"
-      }
-      out.write_string("Project columns=" + columns_text)
+      out.write_string(
+        "Project columns=" +
+        format_projection(projection).replace_all(old=", ", new=",") +
+        "\n",
+      )
       render_plan_at(child, out, depth + 1)
     }
     InsertNode(table, rows) =>
@@ -109,6 +134,22 @@ fn render_plan_at(plan : PlanNode, out : StringBuilder, depth : Int) -> Unit {
     CreateNode(table, columns) =>
       out.write_string(
         "CreateTable table=" + table + " columns=" + columns.to_string() + "\n",
+      )
+    AlterNode(table, column) =>
+      out.write_string("AlterTable table=" + table + " add=" + column + "\n")
+    DropColumnNode(table, column) =>
+      out.write_string("AlterTable table=" + table + " drop=" + column + "\n")
+    RenameTableNode(table, new_name) =>
+      out.write_string("RenameTable table=" + table + " to=" + new_name + "\n")
+    RenameColumnNode(table, old_name, new_name) =>
+      out.write_string(
+        "RenameColumn table=" +
+        table +
+        " column=" +
+        old_name +
+        " to=" +
+        new_name +
+        "\n",
       )
     UpdateNode(table, assignments, filter) => {
       out.write_string(
@@ -162,6 +203,9 @@ pub fn estimate_plan_cost(plan : PlanNode, rows : Int) -> Int {
     ProjectNode(_, child) => estimate_plan_cost(child, rows) + rows
     InsertNode(_, count) => count
     CreateNode(_, columns) => columns
+    AlterNode(_, _) => rows
+    DropColumnNode(_, _) => rows
+    RenameTableNode(_, _) | RenameColumnNode(_, _, _) => rows
     UpdateNode(_, assignments, _) => rows * assignments
     DeleteNode(_, _) => rows
     DropNode(_) => 1

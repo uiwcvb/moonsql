@@ -107,8 +107,8 @@ test "lex empty" {
 }
 
 ///|
-test "lex negative rejected" {
-  assert_true(lex("-1") is Err(_))
+test "lex standalone negative integer" {
+  assert_eq(lex("-1").unwrap()[0].kind, IntegerLiteral(-1L))
 }
 
 ///|
@@ -374,8 +374,20 @@ test "binary pager ten thousand rows roundtrip" {
   }
   tables["large"] = {
     columns: [
-      { name: "id", data_type: IntegerType },
-      { name: "name", data_type: TextType },
+      {
+        name: "id",
+        data_type: IntegerType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
+      {
+        name: "name",
+        data_type: TextType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
     ],
     rows: tree,
   }

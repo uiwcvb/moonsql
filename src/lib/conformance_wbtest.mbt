@@ -314,7 +314,7 @@ test "where text comparison" {
   let db = conformance_database()
   assert_eq(
     db.execute("SELECT id FROM items WHERE name>'carrot' ORDER BY id").unwrap().rows,
-    [[Integer(5L)]],
+    [[Integer(4L)], [Integer(5L)]],
   )
 }
 

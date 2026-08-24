@@ -48,7 +48,11 @@ fn BTreeNode::split_child(self : BTreeNode, index : Int) -> Unit {
     values: [],
     children: [],
   }
-  let mut i = mid
+  let pivot = child.keys[mid]
+  // Leaf separators are copied into the right leaf (B+Tree convention).
+  // Internal separators move up to the parent and must not remain in the
+  // right node, otherwise it would have as many keys as children.
+  let mut i = if child.leaf { mid } else { mid + 1 }
   while i < child.keys.length() {
     right.keys.push(child.keys[i])
     if child.leaf {
@@ -63,7 +67,6 @@ fn BTreeNode::split_child(self : BTreeNode, index : Int) -> Unit {
       i = i + 1
     }
   }
-  let pivot = right.keys[0]
   let left_keys : Array[Int64] = []
   for j = 0; j < mid; j = j + 1 {
     left_keys.push(child.keys[j])
@@ -114,13 +117,6 @@ fn BTreeNode::insert_nonfull(
 pub fn BTree::append(self : BTree, row : Array[Value]) -> Int64 {
   let key = self.next_key
   self.next_key = key + 1
-  // Large sequential workloads use a wide leaf; physical 4096B pages are split by the pager.
-  // This avoids excessive multi-level churn in the in-memory staging tree.
-  if self.root.val.leaf {
-    self.root.val.keys.push(key)
-    self.root.val.values.push(row)
-    return key
-  }
   if self.root.val.keys.length() >= BTREE_ORDER {
     let old = self.root
     self.root = Ref({ leaf: false, keys: [], values: [], children: [old] })
