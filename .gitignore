@@ -3,3 +3,4 @@
 *.mdb
 *.tmp
 work/
+*.generated.mbti

@@ -1,10 +1,11 @@
 name = "uiwcvb/moonsql"
 
-version = "0.1.0"
+version = "0.1.1"
 
 readme = "README.md"
 
 repository = "https://github.com/uiwcvb/moonsql"
+
 license = "Apache-2.0"
 
 keywords = [ "sql", "database", "b+tree", "wasm" ]

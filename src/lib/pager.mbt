@@ -118,9 +118,12 @@ pub fn verify_page(file : Bytes, number : Int) -> Bool {
   let page = slice_page(file, number)
   let hash = fnv1a32(page)
   hash ==
-  (page[PAGE_SIZE - 4].to_int() | (page[PAGE_SIZE - 3].to_int() << 8) |
-  (page[PAGE_SIZE - 2].to_int() << 16) |
-  (page[PAGE_SIZE - 1].to_int() << 24))
+  (
+    page[PAGE_SIZE - 4].to_int() |
+    (page[PAGE_SIZE - 3].to_int() << 8) |
+    (page[PAGE_SIZE - 2].to_int() << 16) |
+    (page[PAGE_SIZE - 1].to_int() << 24)
+  )
 }
 
 ///|
@@ -291,12 +294,27 @@ fn encode_database(tables : Map[String, Table]) -> Result[Bytes, String] {
           RealType => 3
         },
       )
+      let mut flags = 0
+      if !column.nullable {
+        flags = flags | 1
+      }
+      if column.default_value is Some(_) {
+        flags = flags | 2
+      }
+      if column.unique {
+        flags = flags | 4
+      }
+      cw.u8(flags)
+      match column.default_value {
+        Some(value) => cw.value(value)
+        None => ()
+      }
     }
   }
   pages[1] = seal_page(cw.page().unwrap())
   let hw : ByteWriter = { data: [] }
   hw.raw(@encoding_utf8.encode("MOONSQL1"))
-  hw.u16(2)
+  hw.u16(3)
   hw.u16(PAGE_SIZE)
   hw.u32(pages.length())
   hw.u32(1)
@@ -320,7 +338,8 @@ fn decode_database(file : Bytes) -> Result[Map[String, Table], String] {
   if (@encoding_utf8.decode(magic) catch { _ => "" }) != "MOONSQL1" {
     return Err("invalid magic")
   }
-  if h.u16() != 2 || h.u16() != PAGE_SIZE {
+  let version = h.u16()
+  if (version != 2 && version != 3) || h.u16() != PAGE_SIZE {
     return Err("unsupported format")
   }
   let page_count = h.u32()
@@ -352,7 +371,29 @@ fn decode_database(file : Bytes) -> Result[Map[String, Table], String] {
         2 => TextType
         _ => RealType
       }
-      columns.push({ name: column, data_type: typ })
+      if version == 3 {
+        let flags = c.u8()
+        let default_value = if (flags & 2) != 0 {
+          Some(c.value())
+        } else {
+          None
+        }
+        columns.push({
+          name: column,
+          data_type: typ,
+          nullable: (flags & 1) == 0,
+          unique: (flags & 4) != 0,
+          default_value,
+        })
+      } else {
+        columns.push({
+          name: column,
+          data_type: typ,
+          nullable: true,
+          unique: false,
+          default_value: None,
+        })
+      }
     }
     let root_page = slice_page(file, root)
     let leaves : Array[Int] = []

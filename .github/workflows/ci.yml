@@ -2,14 +2,109 @@ name: CI
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
-  test:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hustcer/setup-moonbit@v1
+      - uses: hustcer/setup-moonbit@bdc8c076af1f4c5012a6ac3451a2009ec75bf921 # v1.22
       - run: moon update
-      - run: moon check --deny-warn
-      - run: moon test
-      - run: moon check --target wasm
+      - run: moon version --all
+      - run: moon fmt --check
+      - run: moon check --target all --deny-warn --warn-list +73
+      - run: moon test --target all --deny-warn
+      - run: moon bench --build-only --target all --deny-warn
+      - run: moon info --target all
+      - run: git diff --exit-code
+      - run: moon run src/main --target native -- --help
+      - run: moon run src/main --target native -- --version
+      - name: Native REPL end-to-end smoke
+        shell: bash
+        run: |
+          output="$(printf '%s\n' \
+            'CREATE TABLE ci (id INTEGER, body TEXT);' \
+            "INSERT INTO ci VALUES (1, 'semi;colon');" \
+            'SELECT * FROM ci;' \
+            '.quit' | moon run src/main --target native -- --file :memory:)"
+          printf '%s\n' "$output"
+          grep -Fq '1 | semi;colon' <<<"$output"
+      - name: Native SQL script smoke
+        shell: bash
+        run: |
+          output="$(printf '%s\n' '.read examples/quickstart.sql' '.quit' |
+            moon run src/main --target native -- --file :memory:)"
+          printf '%s\n' "$output"
+          grep -Fq '2 | Grace; Hopper' <<<"$output"
+      - name: Non-interactive automation smoke
+        shell: bash
+        run: |
+          output="$(moon run src/main --target native -- --file :memory: \
+            --execute "CREATE TABLE n (id INTEGER); INSERT INTO n VALUES (7); SELECT * FROM n;")"
+          printf '%s\n' "$output"
+          grep -Fq 'id' <<<"$output"
+          grep -Fq '7' <<<"$output"
+          script_output="$(moon run src/main --target native -- \
+            --file :memory: --read examples/quickstart.sql)"
+          grep -Fq '2 | Grace; Hopper' <<<"$script_output"
+          json_output="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE j (id INTEGER); INSERT INTO j VALUES (7); SELECT * FROM j;")"
+          jq -e '.[2].columns == ["id"] and .[2].rows == [[7]]' <<<"$json_output"
+          migration_output="$(moon run src/main --target native -- --file :memory: \
+            --execute "CREATE TABLE IF NOT EXISTS m (id INTEGER, note TEXT); CREATE TABLE IF NOT EXISTS m (ignored REAL); INSERT INTO m (note, id) VALUES ('ready', 8); SELECT * FROM m;")"
+          grep -Fq '8 | ready' <<<"$migration_output"
+          alter_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE a (id INTEGER, obsolete TEXT); INSERT INTO a VALUES (1, 'remove'); ALTER TABLE a ADD COLUMN state TEXT; ALTER TABLE a DROP COLUMN obsolete; ALTER TABLE a RENAME COLUMN state TO status; ALTER TABLE a RENAME TO renamed; INSERT INTO renamed VALUES (2, 'done'); SELECT * FROM renamed ORDER BY id;")"
+          jq -e '.[7].columns == ["id","status"] and .[7].rows == [[1,null],[2,"done"]]' <<<"$alter_json"
+          constraint_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE q (id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'queued'); INSERT INTO q (id) VALUES (1); ALTER TABLE q ADD COLUMN retries INTEGER NOT NULL DEFAULT 0; SELECT * FROM q;")"
+          jq -e '.[3].columns == ["id","state","retries"] and .[3].rows == [[1,"queued",0]]' <<<"$constraint_json"
+          count_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE c (id INTEGER); INSERT INTO c VALUES (1), (2); SELECT COUNT(*), SUM(id), AVG(id), MIN(id), MAX(id) FROM c WHERE id >= 1;")"
+          jq -e '.[2].columns == ["COUNT(*)","SUM(id)","AVG(id)","MIN(id)","MAX(id)"] and .[2].rows == [[2,3,1.5,1,2]]' <<<"$count_json"
+          distinct_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE d (label TEXT); INSERT INTO d VALUES ('test'), ('build'), ('test'); SELECT DISTINCT label FROM d ORDER BY label;")"
+          jq -e '.[2].columns == ["label"] and .[2].rows == [["build"],["test"]]' <<<"$distinct_json"
+          like_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE l (label TEXT); INSERT INTO l VALUES ('MoonBit'), ('moonbit'), ('Moon SQL'); SELECT label FROM l WHERE label LIKE 'Moon%' ORDER BY label;")"
+          jq -e '.[2].rows == [["Moon SQL"],["MoonBit"]]' <<<"$like_json"
+          in_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE i (id INTEGER); INSERT INTO i VALUES (1), (2), (3), (4); SELECT id FROM i WHERE id NOT IN (1, 3, NULL) ORDER BY id;")"
+          jq -e '.[2].rows == []' <<<"$in_json"
+          between_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE r (id INTEGER, score REAL); INSERT INTO r VALUES (1, 1), (2, 2.5), (3, 4); SELECT id FROM r WHERE score BETWEEN 1 AND 2.5 ORDER BY id;")"
+          jq -e '.[2].rows == [[1],[2]]' <<<"$between_json"
+          multi_order_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE o (id INTEGER, team TEXT, score INTEGER); INSERT INTO o VALUES (1, 'a', 2), (2, 'a', 3), (3, 'b', 3), (4, 'b', 3); SELECT id FROM o ORDER BY team ASC, score DESC, id ASC;")"
+          jq -e '.[2].rows == [[2],[1],[3],[4]]' <<<"$multi_order_json"
+          alias_json="$(moon run src/main --target native -- --file :memory: \
+            --json --execute "CREATE TABLE h (id INTEGER, score REAL); INSERT INTO h VALUES (1, 4), (2, 8); SELECT id AS item_id, score AS value FROM h ORDER BY value DESC; SELECT COUNT(*) AS total, AVG(score) AS average FROM h;")"
+          jq -e '.[2].columns == ["item_id","value"] and .[2].rows == [[2,8],[1,4]] and .[3].columns == ["total","average"] and .[3].rows == [[2,6]]' <<<"$alias_json"
+      - name: Cross-process generation recovery
+        shell: bash
+        run: |
+          db="$RUNNER_TEMP/moonsql-recovery.mdb"
+          rm -f "$db" "$db.tmp" "$db.bak"
+          moon run src/main --target native -- --file "$db" \
+            --execute "CREATE TABLE durable (id INTEGER); INSERT INTO durable VALUES (1);"
+          moon run src/main --target native -- --file "$db" \
+            --execute "INSERT INTO durable VALUES (2);"
+          python3 - "$db" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          data = bytearray(path.read_bytes())
+          data[100] ^= 0x40
+          path.write_bytes(data)
+          PY
+          output="$(printf '%s\n' '.recovery' 'SELECT * FROM durable;' '.quit' |
+            moon run src/main --target native -- --file "$db")"
+          printf '%s\n' "$output"
+          grep -Fq 'recovered from backup file' <<<"$output"
+          grep -Fxq '1' <<<"$output"
+          if grep -Fxq '2' <<<"$output"; then
+            exit 1
+          fi
       - run: moon package --list
