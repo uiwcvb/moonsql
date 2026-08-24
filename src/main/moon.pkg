@@ -4,6 +4,8 @@ import {
   "moonbitlang/async/io",
   "moonbitlang/async/stdio",
   "moonbitlang/core/env",
+  "moonbitlang/x/sys",
+  "moonbitlang/x/fs",
 }
 
 supported_targets = "native"
