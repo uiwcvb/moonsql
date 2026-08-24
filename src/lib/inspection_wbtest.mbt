@@ -58,8 +58,20 @@ test "page directory creates internal root" {
   }
   tables["wide"] = {
     columns: [
-      { name: "id", data_type: IntegerType },
-      { name: "payload", data_type: TextType },
+      {
+        name: "id",
+        data_type: IntegerType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
+      {
+        name: "payload",
+        data_type: TextType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
     ],
     rows: tree,
   }
@@ -69,6 +81,7 @@ test "page directory creates internal root" {
     closed: false,
     dirty: true,
     storage_error: None,
+    recovery_source: None,
   }
   let pages = db.page_directory().unwrap()
   assert_true(pages.length() > 4)
@@ -173,6 +186,7 @@ test "page size is exactly 4096" {
   let bytes = encode_database(Map([])).unwrap()
   assert_eq(bytes.length(), 8192)
 }
+
 ///|
 test "resolve_args defaults to moonsql.mdb" {
   assert_eq(resolve_args(["moonsql"]), Ok("moonsql.mdb"))
@@ -190,6 +204,39 @@ test "resolve_args rejects unknown and dangling --file" {
 }
 
 ///|
+test "resolve_cli_args supports execute and read automation" {
+  assert_eq(
+    resolve_cli_args([
+      "moonsql", "--file", "data.db", "--execute", "SELECT * FROM t",
+    ]),
+    Ok({ path: "data.db", action: ExecuteMode("SELECT * FROM t"), json: false }),
+  )
+  assert_eq(
+    resolve_cli_args(["moonsql", "--read", "migration.sql"]),
+    Ok({ path: "moonsql.mdb", action: ReadMode("migration.sql"), json: false }),
+  )
+}
+
+///|
+test "resolve_cli_args rejects missing and conflicting actions" {
+  assert_true(resolve_cli_args(["moonsql", "--execute"]) is Err(_))
+  assert_true(resolve_cli_args(["moonsql", "--read"]) is Err(_))
+  assert_true(
+    resolve_cli_args(["moonsql", "--execute", "SELECT 1", "--read", "a.sql"])
+    is Err(_),
+  )
+  assert_true(resolve_cli_args(["moonsql", "--json"]) is Err(_))
+  assert_eq(
+    resolve_cli_args(["moonsql", "--json", "--execute", "SELECT * FROM t"]),
+    Ok({
+      path: "moonsql.mdb",
+      action: ExecuteMode("SELECT * FROM t"),
+      json: true,
+    }),
+  )
+}
+
+///|
 test "sql_ready detects terminator outside strings" {
   assert_false(sql_ready(""))
   assert_false(sql_ready("SELECT 1"))
@@ -199,6 +246,9 @@ test "sql_ready detects terminator outside strings" {
   assert_true(sql_ready("SELECT 1; SELECT 2;"))
   assert_false(sql_ready("SELECT 'a;b'"))
   assert_true(sql_ready("SELECT 'a;b';"))
+  assert_false(sql_ready("INSERT INTO t VALUES ('unfinished;"))
+  assert_true(sql_ready("INSERT INTO t VALUES ('it''s; safe');"))
+  assert_false(sql_ready("INSERT INTO t VALUES ('it''s; unfinished"))
   assert_true(sql_ready("SELECT\n  1;"))
 }
 
@@ -220,7 +270,9 @@ test "dump replays to an identical database" {
   ignore(db.execute("CREATE TABLE t (id INTEGER, name TEXT, score REAL)"))
   ignore(db.execute("INSERT INTO t VALUES (1, 'a''b', 1.5), (2, NULL, 2)"))
   let sql = db.run_line(".dump").unwrap()
-  assert_true(sql.contains("CREATE TABLE t (id INTEGER, name TEXT, score REAL);"))
+  assert_true(
+    sql.contains("CREATE TABLE t (id INTEGER, name TEXT, score REAL);"),
+  )
   assert_true(sql.contains("INSERT INTO t VALUES (1, 'a''b', 1.5);"))
   assert_true(sql.contains("INSERT INTO t VALUES (2, NULL, 2);"))
   // replay into a fresh connection must reproduce the same rows

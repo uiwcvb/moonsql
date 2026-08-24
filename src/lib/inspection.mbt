@@ -111,6 +111,24 @@ pub fn Connection::integrity_check(self : Connection) -> IntegrityReport {
             messages.push("table " + name + " repeats column " + column.name)
           }
           column_names[column.name] = true
+          match column.default_value {
+            Some(default_value) => {
+              if coerce(default_value, column.data_type) is None {
+                messages.push(
+                  "table " + name + " has an invalid default for " + column.name,
+                )
+              }
+              if !column.nullable && default_value == Null {
+                messages.push(
+                  "table " +
+                  name +
+                  " has a NULL default for NOT NULL column " +
+                  column.name,
+                )
+              }
+            }
+            None => ()
+          }
         }
         let rows = table.rows.rows()
         let mut previous = 0L
@@ -133,6 +151,33 @@ pub fn Connection::integrity_check(self : Connection) -> IntegrityReport {
                   " has a value type mismatch at column " +
                   table.columns[i].name,
                 )
+              }
+              if row[i] == Null && !table.columns[i].nullable {
+                messages.push(
+                  "table " +
+                  name +
+                  " has NULL at NOT NULL column " +
+                  table.columns[i].name,
+                )
+              }
+            }
+          }
+        }
+        for column_index, column in table.columns.iter2() {
+          if column.unique {
+            let seen : Map[String, Bool] = Map([])
+            for pair in rows {
+              let row = pair.1
+              if row.length() == table.columns.length() &&
+                row[column_index] != Null {
+                let key = distinct_row_key([row[column_index]])
+                if seen.contains(key) {
+                  messages.push(
+                    "table " + name + " violates UNIQUE column " + column.name,
+                  )
+                } else {
+                  seen[key] = true
+                }
               }
             }
           }

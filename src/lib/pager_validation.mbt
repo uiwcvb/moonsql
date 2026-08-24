@@ -48,7 +48,7 @@ pub fn validate_page_image(file : Bytes) -> ValidationResult {
     Err(message) => errors.push(message)
     Ok(header) => {
       pages_checked = pages_checked + 1
-      if header.version != 2 {
+      if header.version != 2 && header.version != 3 {
         errors.push("unsupported format version")
       }
       if header.page_size != PAGE_SIZE {
@@ -62,9 +62,7 @@ pub fn validate_page_image(file : Bytes) -> ValidationResult {
       }
       for number = 0; number < header.page_count; number = number + 1 {
         if !verify_page(file, number) {
-          errors.push(
-            "page " + number.to_string() + " checksum mismatch",
-          )
+          errors.push("page " + number.to_string() + " checksum mismatch")
         }
         if number == 0 {
           continue
@@ -258,6 +256,12 @@ pub fn collect_live_pages(file : Bytes) -> Result[Array[Int], String] {
     for _j = 0; _j < columns; _j = _j + 1 {
       ignore(reader.text())
       ignore(reader.u8())
+      if header.version == 3 {
+        let flags = reader.u8()
+        if (flags & 2) != 0 {
+          ignore(reader.value())
+        }
+      }
     }
     let root_page = slice_page(file, root)
     if root_page[0].to_int() == 3 {

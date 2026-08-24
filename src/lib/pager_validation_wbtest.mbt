@@ -2,7 +2,7 @@
 test "inspect empty superblock" {
   let bytes = encode_database(Map([])).unwrap()
   let header = inspect_superblock(bytes).unwrap()
-  assert_eq(header.version, 2)
+  assert_eq(header.version, 3)
   assert_eq(header.page_size, 4096)
   assert_eq(header.page_count, 2)
   assert_eq(header.catalog_page, 1)
@@ -176,8 +176,20 @@ test "no orphan pages in multi leaf database" {
   }
   tables["large"] = {
     columns: [
-      { name: "id", data_type: IntegerType },
-      { name: "payload", data_type: TextType },
+      {
+        name: "id",
+        data_type: IntegerType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
+      {
+        name: "payload",
+        data_type: TextType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
     ],
     rows: tree,
   }
@@ -197,8 +209,20 @@ test "physical page count grows with rows" {
   }
   tables["large"] = {
     columns: [
-      { name: "id", data_type: IntegerType },
-      { name: "payload", data_type: TextType },
+      {
+        name: "id",
+        data_type: IntegerType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
+      {
+        name: "payload",
+        data_type: TextType,
+        nullable: true,
+        unique: false,
+        default_value: None,
+      },
     ],
     rows: tree,
   }
@@ -259,11 +283,15 @@ test "recovery rejects bit flips across pages" {
 test "open reports checksum failure from disk" {
   let bytes = encode_database(fixture().tables).unwrap()
   let tmp = "/tmp/moonsql-crash-" + "fixed" + ".mdb"
-  @fs.write_bytes_to_file(tmp, bytes) catch { _ => fail("write failed") }
+  @fs.write_bytes_to_file(tmp, bytes) catch {
+    _ => fail("write failed")
+  }
   let damaged = @fs.read_file_to_bytes(tmp) catch { _ => fail("read failed") }
   let arr = damaged.to_array()
   arr[100] = (arr[100].to_int() ^ 0x40).to_byte()
-  @fs.write_bytes_to_file(tmp, Bytes::from_array(arr)) catch { _ => fail("write failed") }
+  @fs.write_bytes_to_file(tmp, Bytes::from_array(arr)) catch {
+    _ => fail("write failed")
+  }
   let db = open(tmp)
   assert_true(db.storage_error is Some(_))
   // ponytail: /tmp residue is harmless; @fs.remove is async-only
